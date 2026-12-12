@@ -23,7 +23,7 @@ OWNER_ID_ENV = os.environ.get("OWNER_ID", "")
 API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 STATE_FILE = "/tmp/ag_bot_owner.json"
 MAX_SEND_BYTES = 45 * 1024 * 1024  # Telegram bot sendVideo limit headroom
-MIN_H, MAX_H = 144, 1080
+LADDER = [240, 360, 480, 720, 1080, 1440, 2160]
 
 DL_SITES = ("facebook.com", "fb.watch", "instagram.com", "x.com", "twitter.com")
 YT_SITES = ("youtube.com", "youtu.be")
@@ -123,7 +123,9 @@ def human(n):
         n /= 1024
 
 def menu_for(info):
-    """{height: size_or_None} — every video height the source really has, no cap."""
+    """{height: (size_or_None, is_conversion)}. Standard ladder 240p up to the
+    source's real max, transcoding when a rung is not native; source max always
+    included. Nothing above the source's max."""
     dur = info.get("duration") or 0
     real = {}
     for f in info.get("formats") or []:
@@ -133,7 +135,16 @@ def menu_for(info):
         sz = fmt_size(f, dur)
         if h not in real or (sz and (not real[h] or sz < real[h])):
             real[h] = sz
-    return dict(sorted(real.items()))
+    if not real:
+        return {}
+    top = max(real)
+    menu = {}
+    for h in LADDER:
+        if h <= top:
+            menu[h] = (real.get(h), h not in real)
+    if top not in menu:
+        menu[top] = (real[top], False)
+    return dict(sorted(menu.items()))
 
 def safe_name(title, ext):
     t = re.sub(r"[\\/:*?\"<>|\n\r]+", " ", (title or "video")).strip()[:80] or "video"
@@ -164,7 +175,9 @@ def download(url, height, outdir):
             return path, info.get("title")
     cap = int(height)
     opts = ydl_opts({
-        "format": f"best[height<={cap}]/best",
+        # exact native rung first; otherwise the smallest source at-or-above the
+        # target (cheap to pull, then downscale); never a taller upscale
+        "format": f"best[height={cap}]/worst[height>={cap}]/best[height<={cap}]/best",
         "outtmpl": os.path.join(outdir, "%(title).80s.%(ext)s"),
         "merge_output_format": "mp4",
     })
@@ -174,12 +187,12 @@ def download(url, height, outdir):
         if not path.endswith(".mp4") and os.path.exists(os.path.splitext(path)[0] + ".mp4"):
             path = os.path.splitext(path)[0] + ".mp4"
     got_h = _probe_height(path)
-    if got_h and int(height) != got_h:
+    if got_h and int(height) < got_h:
         scaled = os.path.join(outdir, f"scaled_{height}p.mp4")
         subprocess.run(["ffmpeg", "-y", "-i", path, "-vf", f"scale=-2:{int(height)}",
-                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
+                        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "27",
                         "-c:a", "copy", scaled],
-                       check=True, capture_output=True, timeout=600)
+                       check=True, capture_output=True, timeout=1200)
         path = scaled
     return path, info.get("title")
 
@@ -218,8 +231,9 @@ def handle_message(msg):
         send(cid, "مفيش جودات فيديو متاحة للتنزيل من اللينك ده.")
         return
     PENDING[cid] = {"url": url, "title": info.get("title"), "sizes": menu}
-    big = [h for h, sz in menu.items() if sz and sz > MAX_SEND_BYTES]
-    kb = [[{"text": f"{h}p ({human(sz)})", "callback_data": f"q:{h}"}] for h, sz in menu.items()]
+    big = [h for h, (sz, conv) in menu.items() if sz and sz > MAX_SEND_BYTES]
+    kb = [[{"text": f"{h}p" + (f" ({human(sz)})" if sz else "") + (" · تحويل" if conv else ""),
+             "callback_data": f"q:{h}"}] for h, (sz, conv) in menu.items()]
     kb.append([{"text": "🎵 صوت بس MP3", "callback_data": "q:mp3"}])
     title = (info.get("title") or "")[:120]
     note = "\n⚠️ الجودات اللي فوق 45MB مش بتتبعت على تيليجرام." if big else ""
@@ -242,7 +256,8 @@ def handle_callback(q):
         if est and est > MAX_SEND_BYTES:
             send(cid, f"الجودة دي حجمها حوالي {human(est)}، وأقصى ملف تيليجرام يقبله من البوت 45MB. اختار جودة أقل أو MP3.")
             return
-    send(cid, f"بيحضّر {label}… ⏳")
+    conv_note = " لو اخترت تحويل، ممكن ياخد كام دقيقة على حسب طول الفيديو."
+    send(cid, f"بيحضّر {label}… ⏳{conv_note if choice != 'mp3' else ''}")
     outdir = tempfile.mkdtemp(prefix="agdl_")
     try:
         path, title = download(st["url"], choice if choice == "mp3" else int(choice), outdir)
