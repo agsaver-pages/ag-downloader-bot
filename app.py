@@ -5,7 +5,7 @@ Scope (hard-enforced):
 - Downloads ONLY public Facebook / Instagram / X(Twitter) video links.
 - YouTube: playback guidance only, never downloads.
 - Every other site: rejected.
-- Owner-only after pairing. No logins, no cookies, no proxies.
+- Open to everyone (owner chose public). No logins, no cookies, no proxies.
 """
 import os, re, json, html, threading, time, subprocess, tempfile, shutil, logging
 from urllib.parse import urlparse
@@ -200,13 +200,6 @@ def handle_message(msg):
     text = (msg.get("text") or "").strip()
     if msg.get("chat", {}).get("type") != "private":
         return  # private chats only
-    if not is_owner(cid):
-        if text == PAIRING_CODE and PAIRING_CODE and owner_id() is None:
-            save_owner(cid)
-            send(cid, "تم الربط ✅ ابعت لينك فيديو من فيسبوك أو إنستجرام أو X.")
-        else:
-            send(cid, "ده بوت خاص. مش متاح للاستخدام العام.")
-        return
     if text.startswith("/start"):
         send(cid, "أهلاً 👋 ابعت لينك فيديو من فيسبوك أو إنستجرام أو X وهجهّزهولك.")
         return
@@ -243,8 +236,6 @@ def handle_message(msg):
 def handle_callback(q):
     cid = q["message"]["chat"]["id"]
     answer_cb(q["id"])
-    if not is_owner(cid):
-        return
     data = q.get("data") or ""
     if not data.startswith("q:"):
         return
