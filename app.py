@@ -123,8 +123,7 @@ def human(n):
         n /= 1024
 
 def menu_for(info):
-    """{height: (size, is_conversion)}. Real heights bounded 144..1080; plus a capped
-    1080 conversion when the source is taller, and a 144 conversion when absent."""
+    """{height: size_or_None} — every video height the source really has, no cap."""
     dur = info.get("duration") or 0
     real = {}
     for f in info.get("formats") or []:
@@ -134,15 +133,7 @@ def menu_for(info):
         sz = fmt_size(f, dur)
         if h not in real or (sz and (not real[h] or sz < real[h])):
             real[h] = sz
-    if not real:
-        return {}
-    top = max(real)
-    menu = {h: (real[h], False) for h in real if MIN_H <= h <= MAX_H}
-    if top > MAX_H:
-        menu[MAX_H] = (real.get(top), True)   # capped, converted down
-    if MIN_H not in menu and top >= MIN_H:
-        menu[MIN_H] = (None, True)            # small-size conversion
-    return dict(sorted(menu.items()))
+    return dict(sorted(real.items()))
 
 def safe_name(title, ext):
     t = re.sub(r"[\\/:*?\"<>|\n\r]+", " ", (title or "video")).strip()[:80] or "video"
@@ -171,7 +162,7 @@ def download(url, height, outdir):
             info = y.extract_info(url, download=True)
             path = os.path.splitext(y.prepare_filename(info))[0] + ".mp3"
             return path, info.get("title")
-    cap = min(int(height), MAX_H)
+    cap = int(height)
     opts = ydl_opts({
         "format": f"best[height<={cap}]/best",
         "outtmpl": os.path.join(outdir, "%(title).80s.%(ext)s"),
@@ -226,12 +217,13 @@ def handle_message(msg):
     if not menu:
         send(cid, "مفيش جودات فيديو متاحة للتنزيل من اللينك ده.")
         return
-    PENDING[cid] = {"url": url, "title": info.get("title")}
-    kb = [[{"text": f"{h}p ({human(sz)})" + (" · تحويل" if conv else ""), "callback_data": f"q:{h}"}]
-          for h, (sz, conv) in menu.items()]
+    PENDING[cid] = {"url": url, "title": info.get("title"), "sizes": menu}
+    big = [h for h, sz in menu.items() if sz and sz > MAX_SEND_BYTES]
+    kb = [[{"text": f"{h}p ({human(sz)})", "callback_data": f"q:{h}"}] for h, sz in menu.items()]
     kb.append([{"text": "🎵 صوت بس MP3", "callback_data": "q:mp3"}])
     title = (info.get("title") or "")[:120]
-    send(cid, f"🎬 {title}\nاختار الجودة:", reply_markup={"inline_keyboard": kb})
+    note = "\n⚠️ الجودات اللي فوق 45MB مش بتتبعت على تيليجرام." if big else ""
+    send(cid, f"🎬 {title}\nاختار الجودة:{note}", reply_markup={"inline_keyboard": kb})
 
 def handle_callback(q):
     cid = q["message"]["chat"]["id"]
@@ -245,6 +237,11 @@ def handle_callback(q):
         send(cid, "ابعت اللينك تاني الأول.")
         return
     label = "MP3" if choice == "mp3" else f"{choice}p"
+    if choice != "mp3":
+        est = (st.get("sizes") or {}).get(int(choice))
+        if est and est > MAX_SEND_BYTES:
+            send(cid, f"الجودة دي حجمها حوالي {human(est)}، وأقصى ملف تيليجرام يقبله من البوت 45MB. اختار جودة أقل أو MP3.")
+            return
     send(cid, f"بيحضّر {label}… ⏳")
     outdir = tempfile.mkdtemp(prefix="agdl_")
     try:
