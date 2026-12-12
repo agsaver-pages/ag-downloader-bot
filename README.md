@@ -1,7 +1,7 @@
 # A.G Downloader bot (scoped)
 
 Public Telegram bot. Downloads public videos from Facebook,
-Instagram and X with a quality choice (144p-1080p, MP3), shows playback
+Instagram and X with a quality choice (all real qualities of the video, plus MP3), shows playback
 guidance for YouTube links, and rejects every other site.
 
 - Webhook-only (no polling), private chats only.
