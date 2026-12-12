@@ -16,13 +16,17 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("agbot")
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
+API_BASE = os.environ.get("API_BASE", "https://api.telegram.org").rstrip("/")
 PAIRING_CODE = os.environ.get("PAIRING_CODE", "")
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "")
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")  # e.g. https://service.onrender.com
 OWNER_ID_ENV = os.environ.get("OWNER_ID", "")
-API = f"https://api.telegram.org/bot{BOT_TOKEN}"
+API = f"{API_BASE}/bot{BOT_TOKEN}"
 STATE_FILE = "/tmp/ag_bot_owner.json"
-MAX_SEND_BYTES = 45 * 1024 * 1024  # Telegram bot sendVideo limit headroom
+# Telegram cloud Bot API caps bot sends at ~50MB; a local Bot API server (API_BASE
+# env) allows up to 2000MB. MAX_SEND_MB controls the advertised limit.
+MAX_SEND_MB = int(os.environ.get("MAX_SEND_MB", "45"))
+MAX_SEND_BYTES = MAX_SEND_MB * 1024 * 1024
 LADDER = [240, 360, 480, 720, 1080, 1440, 2160]
 
 DL_SITES = ("facebook.com", "fb.watch", "instagram.com", "x.com", "twitter.com")
@@ -236,7 +240,7 @@ def handle_message(msg):
              "callback_data": f"q:{h}"}] for h, (sz, conv) in menu.items()]
     kb.append([{"text": "🎵 صوت بس MP3", "callback_data": "q:mp3"}])
     title = (info.get("title") or "")[:120]
-    note = "\n⚠️ الجودات اللي فوق 45MB مش بتتبعت على تيليجرام." if big else ""
+    note = f"\n⚠️ الجودات اللي فوق {MAX_SEND_MB}MB مش بتتبعت على تيليجرام." if big else ""
     send(cid, f"🎬 {title}\nاختار الجودة:{note}", reply_markup={"inline_keyboard": kb})
 
 def handle_callback(q):
@@ -254,7 +258,7 @@ def handle_callback(q):
     if choice != "mp3":
         est = (st.get("sizes") or {}).get(int(choice))
         if est and est > MAX_SEND_BYTES:
-            send(cid, f"الجودة دي حجمها حوالي {human(est)}، وأقصى ملف تيليجرام يقبله من البوت 45MB. اختار جودة أقل أو MP3.")
+            send(cid, f"الجودة دي حجمها حوالي {human(est)}، وأقصى ملف تيليجرام يقبله من البوت {MAX_SEND_MB}MB. اختار جودة أقل أو MP3.")
             return
     conv_note = " لو اخترت تحويل، ممكن ياخد كام دقيقة على حسب طول الفيديو."
     send(cid, f"بيحضّر {label}… ⏳{conv_note if choice != 'mp3' else ''}")
@@ -266,16 +270,16 @@ def handle_callback(q):
             return
         size = os.path.getsize(path)
         if size > MAX_SEND_BYTES:
-            send(cid, f"الملف كبير ({human(size)}) ومش بيتبعت على تيليجرام. جرب جودة أقل.")
+            send(cid, f"الملف كبير ({human(size)}) ومش بيتبعت على تيليجرام (الحد {MAX_SEND_MB}MB). جرب جودة أقل.")
             return
         fname = safe_name(title or st.get("title"), "mp3" if choice == "mp3" else "mp4")
         with open(path, "rb") as f:
             if choice == "mp3":
                 r = requests.post(f"{API}/sendAudio", data={"chat_id": cid, "title": (title or "audio")[:100]},
-                                  files={"audio": (fname, f)}, timeout=300)
+                                  files={"audio": (fname, f)}, timeout=3600)
             else:
                 r = requests.post(f"{API}/sendVideo", data={"chat_id": cid, "supports_streaming": "true"},
-                                  files={"video": (fname, f)}, timeout=300)
+                                  files={"video": (fname, f)}, timeout=3600)
         if not r.ok:
             log.warning("send failed: %s", r.text[:300])
             send(cid, "حصلت مشكلة في الإرسال. جرب جودة أقل أو لينك تاني.")
